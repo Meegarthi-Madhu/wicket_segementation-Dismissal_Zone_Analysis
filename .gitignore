@@ -1,0 +1,43 @@
+
+# Python environment
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Node.js
+node_modules/
+frontend/dist/
+
+# Research assets
+/data/
+*.pt
+*.pth
+*.pkl
+*.safetensors
+*.onnx
+
+# Videos
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+
+# Archives and backups
+*.zip
+*.bak
+*_backup.py
+*backup*/
+
+# Credentials
+.env
+.env.*
+*.pem
+*.key
+
+# Temporary files
+*.log
+.cache/
+.DS_Store
+Thumbs.db

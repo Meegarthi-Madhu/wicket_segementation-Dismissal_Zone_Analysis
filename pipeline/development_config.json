@@ -1,0 +1,46 @@
+{
+  "pipeline_version": "1.0-development",
+  "ocr": {
+    "sampling_fps": 2.0,
+    "detection_model": "PP-OCRv6_medium_det",
+    "recognition_model": "PP-OCRv6_medium_rec",
+    "engine": "transformers"
+  },
+  "score_interpretation": {
+    "format": "auto",
+    "maximum_wickets": 10,
+    "stable_support": 3,
+    "stability_window_seconds": 1.5
+  },
+  "scene_classification": {
+    "sampling_fps": 5.0,
+    "green_min": 0.25,
+    "green_max": 0.9,
+    "central_brown_min": 0.4
+  },
+  "automatic_recovery": {
+    "target_sampling_fps": 12.5,
+    "maximum_lookback": 60.0,
+    "previous_delivery_margin": 2.0,
+    "green_min": 0.2,
+    "green_max": 0.95,
+    "central_brown_min": 0.32
+  },
+  "evidence_fusion": {
+    "ocr_context_tolerance": 0.6,
+    "minimum_context_tier": 2,
+    "minimum_interval_duration": 0.4
+  },
+  "boundary_refinement": {
+    "pre_padding": 2.5,
+    "post_padding": 2.0,
+    "sample_stride": 2
+  },
+  "video_extraction": {
+    "codec": "libx264",
+    "crf": 18,
+    "preset": "fast",
+    "preserve_resolution": true,
+    "preserve_fps": true
+  }
+}
