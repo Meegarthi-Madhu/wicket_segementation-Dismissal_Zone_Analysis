@@ -288,7 +288,7 @@ checkpoints under data/runs.
 
 ## Version History
 
-### v1.1.0 - Creative UI and GPU Edition (Upcoming)
+### v1.1.0 - Creative UI and GPU Edition
 
 - Creative interface redesign
 - Five interface themes

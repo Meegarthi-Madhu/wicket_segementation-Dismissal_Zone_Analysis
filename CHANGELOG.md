@@ -2,7 +2,7 @@
 
 All notable changes to Cricket Analytics Studio are documented here.
 
-## [1.1.0] - Upcoming
+## [1.1.0] - 2026-12-13
 
 ### Added
 
@@ -93,4 +93,3 @@ All notable changes to Cricket Analytics Studio are documented here.
 - Research assets and trained weights remain outside Git tracking.
 - Development observations retain their experimental provenance.
 - Estimated positions are not treated as verified ground truth.
-
