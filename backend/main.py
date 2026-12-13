@@ -14,6 +14,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import pandas as pd
 from presentation import publish, ensure_ffmpeg
+# GPU acceleration 761
+from compute_device import inference_device, compute_info, make_ocr
 from delivery_pipeline import video_info
 from score_stage import analyse_score_records
 from cricket_delivery_stage_v1 import rank_and_refine
@@ -59,7 +61,7 @@ def ocr_engine():
         for rel, expected in read_json(mf).items():
             file=path/rel
             if not file.is_file() or sha(file)!=expected:raise ValueError(f'OCR fingerprint mismatch: {rel}')
-    return PaddleOCR(text_detection_model_name='PP-OCRv6_medium_det',text_recognition_model_name='PP-OCRv6_medium_rec',text_detection_model_dir=str(det),text_recognition_model_dir=str(rec),engine='transformers',device='cpu',use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
+    return make_ocr(PaddleOCR, dict(text_detection_model_name='PP-OCRv6_medium_det',text_recognition_model_name='PP-OCRv6_medium_rec',text_detection_model_dir=str(det),text_recognition_model_dir=str(rec),engine='transformers',use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False))
 
 def job_update(j,**kw):
     with LOCK:jobs[j].update(kw)
@@ -86,29 +88,37 @@ def verified_video(path,quick=False):
 
 def analyse(path,mode,key,name,progress):
     info=verified_video(path,mode=='quick')
+    device=inference_device()
+    progress('Preparing inference on '+device)
     progress('Loading local ball and pitch weights');ball,pitch=yolo('ball'),yolo('pitch')
     score=None;unresolved=[]
     if mode=='quick':
         e='CLIP_01';seg=dict(event_id=e,refined_start_frame=0,refined_end_frame=info['frames'])
         progress('Ball / pitch inference and camera evidence')
-        t,_=collect_window_evidence(path,dict(event_id=e,search_start=0.,search_end=info['duration']),ball,pitch,device='cpu',batch_size=4)
+        t,_=collect_window_evidence(path,dict(event_id=e,search_start=0.,search_end=info['duration']),ball,pitch,device=device,batch_size=4)
         progress('Native-frame ball inference')
-        f,r=collect_native_evidence(path,seg,t,ball_model=ball,device='cpu',batch_size=4)
+        f,r=collect_native_evidence(path,seg,t,ball_model=ball,device=device,batch_size=4)
         progress('Tracking, hypothesis recovery, flight segmentation and bounce estimation')
         tr=run_trajectory_stage(f,r,fps=info['fps'],width=info['width'],height=info['height']);segments=pd.DataFrame([seg])
-        label='Fresh CPU inference on a user-selected short delivery; wicket identity not established by OCR.'
+        label='Fresh local inference on a user-selected short delivery; wicket identity not established by OCR.'
     else:
-        progress('Loading local OCR recognition models');ocr=ocr_engine();score_model=yolo('scorecard')
+        progress('Loading local OCR recognition models');ocr,ocr_device=ocr_engine();score_model=yolo('scorecard')
+        progress('Full match: YOLO '+device+' / OCR '+ocr_device)
         cfg=read_json(DATA/'pipeline_config.json');fingerprint={p.name:sha(p) for p in (ROOT/'pipeline').glob('*.py')}
         import importlib.metadata as md
         identity=dict(source_hashes=fingerprint,model_hashes={n:sha(model_file(n)) for n in ('ball','pitch','scorecard')},ocr_hashes=read_json(DATA/'ocr_manifest.json'),packages={n:md.version(n) for n in ('torch','torchvision','transformers','paddleocr','ultralytics','numpy','pandas')})
+        identity['ocr_device']=ocr_device
+        identity['compute_device']=device
+        identity['compute_runtime']=compute_info()
+        # New, device-specific checkpoints and output IDs; never overwrite CPU results.
+        key += '_gpu761_'+hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()[:12]
         count=[0];total=__import__('math').ceil(info['duration']*2)
         def process(frame):
-            count[0]+=1;progress(f'OCR — {count[0]} newly processed samples (about {total} total; resumed samples excluded)');return process_cricket_frame(frame,score_model,ocr,device='cpu')
-        progress('Resumable full-match pipeline — CPU OCR may take hours')
-        result=run_pipeline(path,DATA/'runs'/key,config=cfg,identity=identity,processor=process,ball_model=ball,pitch_model=pitch,device='cpu')
+            count[0]+=1;progress(f'OCR — {count[0]} newly processed samples (about {total} total; resumed samples excluded)');return process_cricket_frame(frame,score_model,ocr,device=device)
+        progress('Resumable full-match pipeline — OCR and inference')
+        result=run_pipeline(path,DATA/'runs'/key,config=cfg,identity=identity,processor=process,ball_model=ball,pitch_model=pitch,device=device)
         score=result['score'];unresolved=result.get('unresolved_events',result.get('localization',{}).get('unresolved',[]));segments=result.get('delivery',{}).get('segments_df',pd.DataFrame(columns=['event_id','refined_start_frame','refined_end_frame']));tr=result.get('trajectory',dict(flight_candidates={},bounce_candidates={}))
-        label='Fresh full-match CPU analysis; visual and independent validation pending.'
+        label='Fresh full-match local analysis; visual and independent validation pending.'
     return publish(dict(id=key,name=name,mode=label,source=path,segments=segments,trajectory=tr,spatial=None),RESULTS,info,score=score,unresolved=unresolved,progress=progress)
 
 def replay(progress):
@@ -137,7 +147,7 @@ def replay(progress):
 @app.get('/api/health')
 def health():
     import importlib.util
-    return dict(status='ready',device='CPU',development=(DATA/'development.pkl').is_file(),models={n:(DATA/'models'/n/'best.pt').is_file() for n in ('ball','pitch','scorecard','pitch_keypoints')},ocr_weights=(DATA/'models/ocr/PP-OCRv6_medium_det_safetensors').is_dir() and (DATA/'models/ocr/PP-OCRv6_medium_rec_safetensors').is_dir(),ocr_package=importlib.util.find_spec('paddleocr') is not None,yolo_package=importlib.util.find_spec('ultralytics') is not None)
+    return dict(status='ready',device='GPU (CUDA)' if inference_device()=='cuda:0' else 'CPU',compute=compute_info(),development=(DATA/'development.pkl').is_file(),models={n:(DATA/'models'/n/'best.pt').is_file() for n in ('ball','pitch','scorecard','pitch_keypoints')},ocr_weights=(DATA/'models/ocr/PP-OCRv6_medium_det_safetensors').is_dir() and (DATA/'models/ocr/PP-OCRv6_medium_rec_safetensors').is_dir(),ocr_package=importlib.util.find_spec('paddleocr') is not None,yolo_package=importlib.util.find_spec('ultralytics') is not None)
 
 @app.get('/api/results')
 def results():
@@ -158,9 +168,11 @@ def recompute():return submit(replay)
 
 @app.post('/api/analyse')
 def upload(video:UploadFile=File(...),mode:str=Form('quick')):
+    from video_preprocess import EXTENSIONS, upload_limit_bytes, prepare_video
+    limit = upload_limit_bytes()
     if mode not in ('quick','full'):raise HTTPException(400,'Invalid analysis mode')
     ext=Path(video.filename or '').suffix.lower()
-    if ext not in ('.mp4','.avi','.mov','.mkv','.webm'):raise HTTPException(400,'Unsupported video extension')
+    if ext not in EXTENSIONS:raise HTTPException(400,'Unsupported video extension')
     key=mode+'_'+uuid.uuid4().hex[:12];path=UPLOADS/(key+ext);size=0
     try:
         with path.open('wb') as f:
@@ -168,13 +180,14 @@ def upload(video:UploadFile=File(...),mode:str=Form('quick')):
                 block=video.file.read(1024**2)
                 if not block:break
                 size+=len(block)
-                if size>1024**3:raise HTTPException(413,'Maximum upload: 1 GB')
+                if size>limit:raise HTTPException(413,f'Maximum upload: {limit//1024**3} GB')
+                if shutil.disk_usage(UPLOADS).free < len(block)+256*1024**2:raise HTTPException(507,'Insufficient disk space')
                 f.write(block)
         if size==0:raise HTTPException(400,'Empty file')
         # Validate only metadata before enqueue; no long inference in the HTTP request.
-        verified_video(path,mode=='quick')
+        # Validate normalized video inside the existing background worker.
         if mode=='full':
-            key='full_'+sha(path)[:24]
+            key='full_'+sha(path)[:24]+'_norm1'
             target=UPLOADS/(key+ext)
             if target.exists():
                 if sha(target)!=sha(path):raise ValueError('Upload fingerprint collision')
@@ -186,7 +199,11 @@ def upload(video:UploadFile=File(...),mode:str=Form('quick')):
         if isinstance(e,HTTPException):raise
         raise HTTPException(400,str(e))
     finally:video.file.close()
-    return submit(lambda progress:analyse_with_auto_pitch(path,mode,key,Path(video.filename or 'video').name,progress))
+    name=Path(video.filename or 'video').name
+    def work(progress):
+        normalized=prepare_video(path,mode,key,UPLOADS,ensure_ffmpeg(DATA),lambda p:verified_video(p,mode=='quick'),progress)
+        return analyse_with_auto_pitch(normalized,mode,key,name,progress)
+    return submit(work)
 
 # Assisted pitch calibration: retrieve a candidate from the saved original clip.
 # Port of CricketVisionAI's observed-candidate checks, adapted to local result files.

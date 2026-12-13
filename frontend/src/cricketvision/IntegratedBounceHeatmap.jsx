@@ -1,4 +1,3 @@
-import AssistedPitchHeatmap from "./AssistedPitchHeatmap";
 import React from "react";
 
 import { useEffect, useState } from "react";
@@ -41,15 +40,6 @@ function parsePoints(csv) {
     Number.isFinite(p.x) &&
     Number.isFinite(p.y)
   );
-}
-
-class PitchPanelBoundary extends React.Component {
-  constructor(props) { super(props); this.state = {error: null}; }
-  static getDerivedStateFromError(error) { return {error}; }
-  render() {
-    if (this.state.error) return <p className="muted" role="alert">Assisted pitch panel unavailable: {String(this.state.error.message || this.state.error)}</p>;
-    return this.props.children;
-  }
 }
 
 export default function IntegratedBounceHeatmap({ dataset }) {
@@ -149,11 +139,7 @@ export default function IntegratedBounceHeatmap({ dataset }) {
       ) : analysis ? (
         <>
           <ImageBounceHeatmap analysis={analysis} />
-          <PitchPanelBoundary key={dataset.id}>
-            <div className="cricketvision-assisted">
-              <AssistedPitchHeatmap analysis={analysis} datasetId={dataset.id} />
-            </div>
-          </PitchPanelBoundary>
+
         </>
       ) : (
         <p className="muted">

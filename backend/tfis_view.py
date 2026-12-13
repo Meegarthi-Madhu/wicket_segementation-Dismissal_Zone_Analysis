@@ -19,7 +19,7 @@ def load_comparison(root,dataset,event):
     if not (base/'summary.json').is_file(): raise HTTPException(404,'Dataset not found')
     d=read_json(base/'summary.json'); entries=[e for e in d['events'] if e['event']==event]
     if len(entries)!=1 or d['id']!=dataset: raise HTTPException(404,'Delivery not found')
-    if len(d['events'])!=1 or entries[0]['frames']>480: return {'status':'unsupported','reason':'Current TFIS V4 pilot supports a single short delivery only.'}
+    if not 1<=int(entries[0]['frames'])<=480: return {'status':'unsupported','reason':'TFIS V4 supports delivery clips of at most 480 frames.'}
     info=d['video']; w,h=int(info['width']),int(info['height']); fps=finite(info['fps']); start=round(finite(entries[0]['start'])*fps); end=start+int(entries[0]['frames'])-1
     event_dir=base/event
     original=csv_rows(event_dir/'points.csv'); points={int(p['frame']):p for p in original}
@@ -32,7 +32,7 @@ def load_comparison(root,dataset,event):
         try:r=read_json(folder/'report.json')
         except (OSError,ValueError):continue
         if r.get('dataset')==dataset and r.get('event')==event:candidates.append((folder,r))
-    if not candidates:return {'status':'not_run'}
+    if not candidates:return {'status':'not_run','reason':'No saved TFIS V4 report for this delivery. Run backend/tfis_match_batch.py with the dataset and event IDs, then reload evidence.'}
     with (event_dir/'original.mp4').open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
     for folder,r in candidates:
         try:

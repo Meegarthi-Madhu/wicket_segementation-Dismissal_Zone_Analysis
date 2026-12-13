@@ -62,6 +62,19 @@ def partial_intervals(rows,fps):
     return possibilities
 
 
+def validate_camera_evidence(pr, failures, repeat, start, rows, roles):
+    full_repeats = sorted(start + k for k, v in repeat.items() if v)
+    if sorted(failures) != sorted(pr['camera_failed_frames']):
+        raise ValueError('Camera alignment failures changed; rerun Camera V4 phase report before fusion')
+    if full_repeats != sorted(pr['near_repeat_frames']):
+        raise ValueError('Full-span repeat evidence changed; rerun Camera V4 phase report before fusion')
+    for r in rows:
+        f = r['frame']
+        saved = roles[f].get('near_repeat')
+        if str(saved).lower() not in ('true', 'false') or flag(saved) != r['near_repeat'] or bool(repeat[f-start]) != r['near_repeat']:
+            raise ValueError(f'Retained repeat evidence mismatch at source frame {f}')
+
+
 def run(root,phase_path,tail_path,out):
     d=load(root/'summary.json');info=d['video'];fps=float(info['fps']);w,h=int(info['width']),int(info['height'])
     if len(d['events'])!=1 or not 0<fps<=120:raise ValueError('One quick delivery required')
@@ -80,9 +93,9 @@ def run(root,phase_path,tail_path,out):
     _,align,repeat,methods=camera.decode(base/'original.mp4',first,last,info)
     failures=[k+start for k,m in align.items() if m is None]
     rows=bounce.stabilize(points,align,repeat,start,first,last)
-    # Cached role identities are only reused when camera failures and repeats reproduce.
-    if failures!=pr.get('camera_failed_frames') or sorted(r['frame'] for r in rows if r['near_repeat'])!=sorted(pr.get('near_repeat_frames',[])):
-        raise ValueError('Camera evidence changed; rerun Camera V4 phase report before fusion')
+    # Phase reports describe ALL decoded frames, including frames with no ball detection.
+    # Compare full-span camera evidence, then check the subset of retained role rows.
+    validate_camera_evidence(pr, failures, repeat, start, rows, roles)
     for r in rows:
         p=roles[r['frame']];r['wrist']=num(p.get('bowler_wrist')) if flag(p.get('bowler_visible')) else None;r['distance']=num(p.get('batter_distance')) if flag(p.get('batter_visible')) else None
     # Tail report is an independent diagnostic. It is never appended or used to verify contact.

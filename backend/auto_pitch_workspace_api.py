@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from automatic_pitch_candidate_audit import audit
 from automatic_pitch_geometry_pilot import json_default
+from virtual_pitch_fallback import augment
 
 
 def register_auto_pitch(app, root, submit):
@@ -15,7 +16,7 @@ def register_auto_pitch(app, root, submit):
         if not isinstance(s,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',s):
             raise HTTPException(400,'Invalid identifier')
         return s
-    def fingerprint(dataset):
+    def fingerprint(dataset, legacy=False):
         ident(dataset)
         folder=results/dataset
         summary=folder/'summary.json'
@@ -25,7 +26,12 @@ def register_auto_pitch(app, root, submit):
         d=json.loads(raw.decode('utf-8-sig'))
         if d.get('id')!=dataset: raise HTTPException(409,'Dataset identity mismatch')
         for name in ('automatic_pitch_geometry_pilot.py','automatic_pitch_candidate_audit.py','auto_pitch_workspace_api.py'):
-            h.update((Path(__file__).parent/name).read_bytes())
+            source=Path(__file__).parent/name
+            if legacy and name=='auto_pitch_workspace_api.py':source=root/'data'/'pitch_integration_backups'/'legacy_auto_pitch_workspace_api.py.bak'
+            h.update(source.read_bytes())
+        if not legacy:
+            for name in ('virtual_pitch_mapper_v1.py','virtual_pitch_fallback.py'):
+                h.update((Path(__file__).parent/name).read_bytes())
         for e in d['events']:
             event=ident(e['event']); h.update(event.encode())
             if not e.get('bounce'): continue
@@ -61,7 +67,18 @@ def register_auto_pitch(app, root, submit):
             temp=Path(tempfile.mkdtemp(prefix='pending-',dir=folder.parent)); output=temp/'audit'
             try:
                 progress('Automatic pitch geometry — evaluating candidate frames')
-                report=audit(root,dataset_id,output=output,progress=progress)
+                # Reuse the old direct audit only if its original input fingerprint
+                # exactly matches the current summary, clips, points and old code.
+                old=cache/dataset_id/fingerprint(dataset_id,legacy=True)
+                previous=old/'report.json'
+                report=None
+                if previous.is_file():
+                    candidate=json.loads(previous.read_text(encoding='utf-8'))
+                    if candidate.get('dataset')==dataset_id and candidate.get('input_fingerprint')==old.name:
+                        shutil.copytree(old,output)
+                        report=candidate
+                if report is None:report=audit(root,dataset_id,output=output,progress=progress)
+                report=augment(root,dataset_id,report,output,progress=progress)
                 if fingerprint(dataset_id)!=fp:raise RuntimeError('Dataset changed during calibration; result not published.')
                 report['input_fingerprint']=fp
                 (output/'report.json').write_text(json.dumps(report,indent=2,default=json_default),encoding='utf-8')
