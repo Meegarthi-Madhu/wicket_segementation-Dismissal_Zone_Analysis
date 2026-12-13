@@ -1,10 +1,131 @@
-# Status — Phase 64 candidate
-- Core research stages preserved byte-for-byte from supplied modules.
-- Local FastAPI API and React source implemented.
-- Existing Match 03 replay and portable visualization generation implemented; real Drive export pending.
-- Fresh quick-clip inference wired to original detection and tracking modules; Windows smoke test pending.
-- Full-match OCR path wired to original controller; local package/weight initialization and full-run validation pending.
-- Provisional metric scatter implemented for exported historical positions only; automatic metric calibration not implemented.
-- Actual base-paper comparison and independent Match 04 evaluation not included in the local prototype.
-- Tests executed: Python compile/import, API health and list, invalid extension, synthetic original and overlay video count, heatmaps/summary, HTTP range response, JSX transpilation.
-- Remaining: run asset export, install on Windows, test app with real saved results and fresh clip, and record final demo.
+# Cricket Analytics Studio - Project Status
+
+## Current Release
+
+- Previous stable release: v1.0.0
+- Upcoming release: v1.1.0
+- Development branch: feature/creative-ui-v2
+- Development stage: Release preparation
+- Current step: 776
+- Platform: Windows local application
+
+## Completed Modules
+
+### Computer Vision and Analysis
+
+- [x] Ball detection
+- [x] Pitch detection
+- [x] Scoreboard detection
+- [x] Pitch keypoint detection
+- [x] Automatic video preprocessing
+- [x] OCR-guided wicket identification pipeline
+- [x] Automated delivery segmentation
+- [x] Ball trajectory tracking
+- [x] Ranked bounce-point estimation
+- [x] Automatic pitch calibration
+- [x] Virtual pitch mapping
+- [x] Bowling insights
+- [x] Spatial heatmaps
+- [x] Analysis result export
+
+### Application Development
+
+- [x] FastAPI backend
+- [x] React frontend
+- [x] Local video uploads
+- [x] Persistent analysis results
+- [x] Processing progress display
+- [x] Original and annotated video playback
+- [x] Frame-by-frame navigation
+- [x] Playback speed control
+- [x] Interactive delivery timeline
+- [x] Five selectable interface themes
+- [x] Creative interface redesign
+- [x] CSV and video downloads
+
+### Hardware Acceleration
+
+- [x] NVIDIA GPU detection
+- [x] CUDA-enabled PyTorch
+- [x] CUDA-enabled Torchvision
+- [x] GPU arithmetic verification
+- [x] CPU installation support
+- [x] Dedicated GPU installation script
+- [x] Separate CPU and GPU dependency snapshots
+
+## Verified Development Environment
+
+| Component | Configuration |
+|---|---|
+| Operating system | Windows |
+| Python | 3.13.9 |
+| Node.js | 24.18.0 |
+| npm | 11.16.0 |
+| GPU | NVIDIA GeForce RTX 3050 Laptop |
+| VRAM | 6 GB |
+| CUDA | 13.2 |
+| PyTorch | 2.15.0+cu132 |
+| Torchvision | 0.29.2+cu132 |
+| Ultralytics | 8.4.222 |
+| PaddleOCR | 3.7.0 |
+
+## Validation Status
+
+- [x] Python dependency compatibility
+- [x] CUDA availability
+- [x] CUDA arithmetic computation
+- [x] Backend health endpoint
+- [x] Model availability checks
+- [x] React production build
+- [x] Developer-reported frontend and backend integration
+- [x] Developer-reported GPU benchmarking
+- [x] Developer-reported end-to-end application testing
+- [x] Developer-reported UI functionality testing
+- [x] Repository cleanup
+- [x] GitHub synchronization
+
+## Release Preparation
+
+- [x] Creative UI checkpoint
+- [x] GPU dependency snapshot
+- [x] CPU and GPU installation scripts
+- [x] Updated README documentation
+- [x] Updated project status documentation
+- [ ] Release changelog
+- [ ] Release preparation commit
+- [ ] Integration branch merge
+- [ ] Final regression verification
+- [ ] v1.1.0 release tag
+- [ ] GitHub release publication
+
+## Research Limitations
+
+- Camera motion, blur and occlusion affect detection reliability.
+- Estimated bounce points require physical validation.
+- Automatic pitch mapping requires independent accuracy evaluation.
+- Full-match OCR remains experimental.
+- Development metrics are not independent held-out test results.
+- Multi-camera 3D reconstruction is outside the current scope.
+- Clean-machine CPU and GPU installation tests remain pending.
+- Detailed GPU benchmark measurements are not yet recorded here.
+- Independent Match 04 evaluation remains pending.
+
+## Future Development
+
+- Improve trajectory tracking robustness.
+- Improve OCR reliability across scoreboard formats.
+- Optimize GPU inference and video processing.
+- Evaluate automatic pitch calibration accuracy.
+- Perform independent match-level evaluation.
+- Compare results against the selected research paper.
+- Expand bowling performance analytics.
+- Improve installation portability.
+- Prepare final academic demonstration and research documentation.
+
+## Data Integrity
+
+Trained models, research datasets, source videos, generated results,
+credentials and virtual environments must remain outside Git tracking.
+
+All research results must retain their actual experimental provenance.
+Estimated values must not be presented as verified ground truth.
