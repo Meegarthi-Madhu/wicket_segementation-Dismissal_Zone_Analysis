@@ -68,7 +68,7 @@ def run_job(j, fn):
     job_update(j,status='running',stage='Starting')
     def progress(s):job_update(j,stage=s)
     try:
-        data=fn(progress);job_update(j,status='done',stage='Completed',result=data['id'],elapsed=round(time.time()-jobs[j]['started'],2))
+        data=fn(progress);job_update(j,status='done',stage=data.get('_auto_pitch_stage','Completed'),result=data['id'],elapsed=round(time.time()-jobs[j]['started'],2))
     except Exception as e:
         traceback.print_exc();job_update(j,status='error',stage='Stopped',error=str(e),elapsed=round(time.time()-jobs[j]['started'],2))
 
@@ -186,7 +186,142 @@ def upload(video:UploadFile=File(...),mode:str=Form('quick')):
         if isinstance(e,HTTPException):raise
         raise HTTPException(400,str(e))
     finally:video.file.close()
-    return submit(lambda progress:analyse(path,mode,key,Path(video.filename or 'video').name,progress))
+    return submit(lambda progress:analyse_with_auto_pitch(path,mode,key,Path(video.filename or 'video').name,progress))
+
+# Assisted pitch calibration: retrieve a candidate from the saved original clip.
+# Port of CricketVisionAI's observed-candidate checks, adapted to local result files.
+from fastapi.responses import Response as PitchFrameResponse
+from threading import Lock as PitchFrameLock
+_pitch_frame_lock = PitchFrameLock()
+
+@app.get('/api/pitch-frame/{dataset_id}/{event_id}')
+def pitch_candidate_frame(dataset_id: str, event_id: str, frame: int):
+    import csv, math, re
+    import cv2
+    if not all(re.fullmatch(r'[A-Za-z0-9_-]{1,128}', x) for x in (dataset_id, event_id)):
+        raise HTTPException(400, 'Invalid dataset or delivery identifier')
+    base = RESULTS / dataset_id
+    folder = base / event_id
+    # Only completed, published result files are accessible, never arbitrary paths.
+    for path in (base, folder, base/'summary.json', folder/'points.csv', folder/'original.mp4'):
+        if not path.resolve().is_relative_to(RESULTS.resolve()):
+            raise HTTPException(400, 'Invalid result path')
+    if not (base/'summary.json').is_file():
+        raise HTTPException(404, 'Dataset unavailable')
+    try:
+        data = read_json(base/'summary.json')
+        if data.get('id') != dataset_id:
+            raise ValueError('Dataset identity mismatch')
+        events = [e for e in data.get('events', []) if e.get('event') == event_id]
+        if len(events) != 1:
+            raise HTTPException(404, 'Delivery unavailable')
+        e = events[0]
+        candidates = e.get('bounce') or []
+        if len(candidates) != 1 or e.get('top_frame') != frame or candidates[0].get('candidate_frame') != frame:
+            raise HTTPException(409, 'Unique selected candidate unavailable')
+        if e.get('asset') != f'{dataset_id}/{event_id}/':
+            raise ValueError('Unexpected asset identity')
+        c = candidates[0]
+        w, h, fps = (float(data['video'][k]) for k in ('width','height','fps'))
+        if not all(math.isfinite(v) and v > 0 for v in (w,h,fps)):
+            raise ValueError('Invalid video dimensions or FPS')
+        start = round(float(e['start'])*fps)
+        count = int(e['frames'])
+        local = frame - start
+        if count <= 0 or not 0 <= local < count:
+            raise ValueError('Candidate outside delivery interval')
+        with (folder/'points.csv').open(encoding='utf-8-sig', newline='') as f:
+            points = [p for p in csv.DictReader(f) if float(p['frame']) == frame]
+        if len(points) != 1:
+            raise ValueError('Candidate lacks a unique retained observation')
+        x,y,px,py = (float(v) for v in (c['x'],c['y'],points[0]['x'],points[0]['y']))
+        if not all(math.isfinite(v) for v in (x,y,px,py)) or not (0<=x<w and 0<=y<h and 0<=px<w and 0<=py<h) or math.hypot(x-px,y-py)>2:
+            raise ValueError('Candidate does not match retained observation')
+    except HTTPException:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        raise HTTPException(409, f'Invalid or missing candidate evidence: {exc}')
+    clip = folder/'original.mp4'
+    if not clip.is_file():
+        raise HTTPException(404, 'Original delivery clip unavailable')
+    if not _pitch_frame_lock.acquire(blocking=False):
+        raise HTTPException(429, 'Frame decoder busy; retry')
+    cap = None
+    try:
+        cap = cv2.VideoCapture(str(clip))
+        if not cap.isOpened() or int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) != count or abs(cap.get(cv2.CAP_PROP_FPS)-fps) > 0.05:
+            raise HTTPException(409, 'Clip metadata does not match analysis')
+        # Sequential decode avoids inaccurate random seeking in compressed clips.
+        for _ in range(local + 1):
+            ok, image = cap.read()
+            if not ok:
+                raise HTTPException(409, 'Could not decode requested frame')
+        if image.shape[:2] != (int(h),int(w)) or abs(cap.get(cv2.CAP_PROP_POS_FRAMES)-(local+1)) > .5:
+            raise HTTPException(409, 'Decoded frame does not match analysis')
+        ok, encoded = cv2.imencode('.png', image)
+        if not ok:
+            raise HTTPException(500, 'Frame encoding failed')
+        return PitchFrameResponse(encoded.tobytes(), media_type='image/png', headers={'Cache-Control':'private, no-store'})
+    finally:
+        if cap is not None:
+            cap.release()
+        _pitch_frame_lock.release()
+
+# Read-only CricketVision camera display routes.
+from camera_view import install_camera_routes
+install_camera_routes(app, RESULTS)
+
+from auto_pitch_workspace_api import register_auto_pitch
+register_auto_pitch(app, ROOT, submit)
+
+
+def analyse_with_auto_pitch(path, mode, key, name, progress):
+    # Publish the original analysis first, then calibrate on that saved dataset.
+    data = analyse(path, mode, key, name, progress)
+    try:
+        from fastapi import APIRouter
+        progress('Automatic pitch mapping — checking saved calibration')
+        # Reuse the existing registration and cache implementation. This private
+        # router is never mounted. Its submit callback runs inline, so the current
+        # single-worker job never waits on a second job in the same queue.
+        router = APIRouter()
+        def inline_submit(work):
+            work(progress)
+            return {'status': 'ready'}
+        register_auto_pitch(router, ROOT, inline_submit)
+        handlers = {method: route.endpoint for route in router.routes
+                    if route.path == '/api/auto-pitch/{dataset_id}'
+                    for method in route.methods}
+        handlers['POST'](data['id'])
+        result = handlers['GET'](data['id'])
+        if result.get('status') != 'ready':
+            raise RuntimeError('Automatic calibration result not available')
+        report = result['report']
+        passes = report['geometry_pass_candidates']
+        tested = report['candidate_hypotheses_tested']
+        stage = f'Completed — automatic pitch mapping: {passes}/{tested} conditional candidates; contact unverified'
+    except Exception as exc:
+        # Original analysis is already saved. Keep it usable and allow a retry
+        # from Pitch Mapping instead of marking the video analysis as failed.
+        traceback.print_exc()
+        stage = 'Completed — automatic pitch mapping unavailable; retry in Pitch Mapping'
+        print('Automatic pitch mapping warning:', str(exc), flush=True)
+
+    # Experimental analysis runs only AFTER original analysis and pitch mapping.
+    if mode == 'quick':
+        try:
+            from tfis_auto_service import run_auto_tfis
+            outcome = run_auto_tfis(ROOT, data['id'], progress)
+            stage += ' | TFIS V4: ' + outcome
+        except Exception as exc:
+            traceback.print_exc()
+            print('Experimental TFIS V4 warning:', str(exc), flush=True)
+            stage += ' | TFIS V4 unavailable (original results preserved)'
+    return {**data, '_auto_pitch_stage': stage}
+
+
+from tfis_view import register_tfis_view
+register_tfis_view(app, ROOT)
 
 app.mount('/media',StaticFiles(directory=RESULTS),name='media')
 DIST=ROOT/'frontend'/'dist'
